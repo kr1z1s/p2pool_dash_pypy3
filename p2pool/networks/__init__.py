@@ -1,0 +1,6 @@
+import pkgutil
+
+nets = dict((name, __import__(__name__ + '.' + name, globals(), fromlist="dummy"))
+    for module_loader, name, ispkg in pkgutil.iter_modules(__path__))
+for net_name, net in nets.items():
+    net.NAME = net_name

@@ -1,0 +1,24 @@
+*.pyc
+*.pyo
+*~
+
+/data/
+/litecoin_scrypt/build/
+/_trial_temp*
+Makefile.local
+.cache/
+.pkg/
+.coverage
+build/
+ltc_scrypt.so
+
+.DS_Store
+.github/
+enable_opnsense_ssh.sh
+block_history.json
+
+# Log files
+log*.txt
+log*.log
+*.log
+.ai-memory.md
