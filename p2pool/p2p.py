@@ -845,6 +845,8 @@ class Node(object):
         (host, port) = xxx_todo_changeme
         if self.external_ip is not None and host == str(self.external_ip).split(':')[0]:
             return
+        if not host or host in ('localhost', '0.0.0.0', '::1') or host.startswith('127.'):
+            return
         if self.external_ip is not None:
             external_host = self.external_ip.split(':')[0] if ':' in self.external_ip else self.external_ip
             external_port = int(self.external_ip.split(':')[1]) if ':' in self.external_ip else self.port
