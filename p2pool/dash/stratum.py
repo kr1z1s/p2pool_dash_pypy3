@@ -912,6 +912,8 @@ class StratumRPCMiningProvider(object):
         return True
     
     def _send_work(self):
+        if getattr(self, 'username', None) is None or getattr(self, 'authorized', None) is None:
+            return
         if p2pool.DEBUG:
             print('STRATUM: _send_work called for %s (username=%s)' % (self.worker_ip, self.username))
         try:
