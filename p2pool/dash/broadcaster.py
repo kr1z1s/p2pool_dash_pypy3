@@ -1075,6 +1075,8 @@ class DashNetworkBroadcaster(object):
         """
         try:
             factory = conn['factory']
+            if getattr(factory, 'conn', None) is None or factory.conn.value is None:
+                defer.returnValue(False)
             
             # Wait for protocol to be ready
             protocol = yield factory.getProtocol()

@@ -389,23 +389,28 @@ def submit_block(block, ignore_failure, factory, dashd, dashd_work, net, block_h
     print('BLOCK SUBMISSION PIPELINE STARTED')
     print('=' * 80)
     
-    # Try multi-peer broadcast first if enabled
+    # Start multi-peer broadcast asynchronously; never wait for peers before
+    # submitting the block to the local node.
     broadcaster = get_broadcaster()
-    broadcast_success = False
-    broadcaster_peer_count = 0
+    broadcast_started = False
     
     if broadcaster:
-        print('PHASE 1: Multi-Peer Broadcast (PARALLEL to all peers)')
+        print('PHASE 1: Multi-Peer Broadcast (ASYNC, not waiting for peers)')
         try:
-            success_count = yield broadcaster.broadcast_block(block)
-            broadcaster_peer_count = success_count
-            if success_count > 0:
-                broadcast_success = True
-                print('Multi-peer broadcast: SUCCESS (%d peers reached)' % success_count)
-            else:
-                print('Multi-peer broadcast: WARNING - 0 peers reached!', file=sys.stderr)
+            broadcast_deferred = broadcaster.broadcast_block(block)
+            broadcast_started = True
+
+            def _broadcast_done(success_count):
+                print('Multi-peer broadcast finished: %d peers reached' % success_count)
+                return success_count
+
+            def _broadcast_error(err):
+                print('Multi-peer broadcast: ERROR - %s' % err, file=sys.stderr)
+                return None
+
+            broadcast_deferred.addCallbacks(_broadcast_done, _broadcast_error)
         except Exception as e:
-            print('Multi-peer broadcast: ERROR - %s' % e, file=sys.stderr)
+            print('Multi-peer broadcast: ERROR starting - %s' % e, file=sys.stderr)
     else:
         print('PHASE 1: Multi-Peer Broadcast - DISABLED (not configured)')
     
@@ -416,11 +421,11 @@ def submit_block(block, ignore_failure, factory, dashd, dashd_work, net, block_h
     # - Local dashd was not in broadcaster's peer list
     print('')
     print('PHASE 2: Local dashd P2P (CRITICAL FALLBACK - ALWAYS RUNS)')
-    if broadcast_success:
-        print('  Note: Multi-peer broadcast succeeded (%d peers)' % broadcaster_peer_count)
-        print('  BUT we still send to local dashd P2P for guaranteed delivery!')
+    if broadcast_started:
+        print('  Note: Multi-peer broadcast is running asynchronously in background')
+        print('  Local dashd P2P is submitted immediately for guaranteed delivery!')
     else:
-        print('  CRITICAL: Multi-peer broadcast failed - local dashd is our lifeline!')
+        print('  Multi-peer broadcast not started - local dashd is our lifeline!')
     
     submit_block_p2p(block, factory, net)
     print('  Local dashd P2P: Block sent (synchronous)')
@@ -432,7 +437,7 @@ def submit_block(block, ignore_failure, factory, dashd, dashd_work, net, block_h
     
     print('=' * 80)
     print('BLOCK SUBMISSION PIPELINE COMPLETE')
-    print('  Multi-peer: %d peers' % broadcaster_peer_count)
+    print('  Multi-peer: started asynchronously' if broadcast_started else '  Multi-peer: not started')
     print('  Local dashd P2P: [OK] (always sent)')
     print('  RPC verification: [OK] (completed)')
     print('=' * 80)
