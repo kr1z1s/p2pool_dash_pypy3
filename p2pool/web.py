@@ -543,7 +543,6 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
                 diffs = conn_aggregate.get('difficulties', []) if conn_aggregate else []
                 difficulty = None
                 connected_s = 0.0
-                ip = ''
                 for conn in connections:
                     try:
                         t = getattr(conn, 'target', None)
@@ -551,8 +550,6 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
                             d = bitcoin_data.target_to_difficulty(t)
                             if difficulty is None:
                                 difficulty = d
-                        if getattr(conn, 'worker_ip', None):
-                            ip = conn.worker_ip
                         ct = getattr(conn, 'connection_time', None)
                         if ct:
                             connected_s = max(connected_s, max(0.0, now - ct))
@@ -570,7 +567,6 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
                     'username': worker_name,
                     'address': base_addr,
                     'worker': '',
-                    'ip': ip,
                     'shares': wstats.get('shares', 0),
                     'accepted': wstats.get('accepted', 0),
                     'rejected': wstats.get('rejected', 0),

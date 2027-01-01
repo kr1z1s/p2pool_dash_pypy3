@@ -283,10 +283,7 @@ class PoolStatistics(object):
         return {
             'banned_ips_count': len(self.banned_ips),
             'banned_workers_count': len(self.banned_workers),
-            'banned_ips': banned_ips_list,
             'banned_workers': banned_workers_list,
-            'ip_violations': violations_list[:20],  # Top 20 violators
-            'ip_connections': dict(self.ip_connections),
             'ban_duration': self.BAN_DURATION,
             'max_violations': self.MAX_VIOLATIONS_BEFORE_BAN,
         }
@@ -455,8 +452,6 @@ class PoolStatistics(object):
             'total_rejected': self.total_shares_rejected,
             'submission_rate': rate,
             'uptime': now - self.startup_time,
-            'ip_connections': dict(self.ip_connections),
-            'ip_workers': self.get_ip_worker_stats(),  # Add worker diversity per IP
             'threat_thresholds': {  # Include thresholds for web UI
                 'connection_worker_elevated': self.connection_worker_elevated,
                 'connection_worker_warning': self.connection_worker_warning,
