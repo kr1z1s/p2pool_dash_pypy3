@@ -463,7 +463,7 @@ class WorkerBridge(worker_interface.WorkerBridge):
                         print('#' * 70)
                         print()
                     # Submit block and add error callback to catch any failures
-                    block_submission = helper.submit_block(dict(header=header, txs=[new_gentx] + other_transactions), False, self.node.factory, self.node.dashd, self.node.dashd_work, self.node.net)
+                    block_submission = helper.submit_block(dict(header=header, txs=[new_gentx] + other_transactions), False, self.node.factory, self.node.dashd, self.node.dashd_work, self.node.net, block_height=self.current_work.value['height'])
                     @block_submission.addErrback
                     def block_submit_error(err):
                         print('*** CRITICAL: Block submission failed! ***', file=sys.stderr)

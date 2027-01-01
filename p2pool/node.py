@@ -179,7 +179,9 @@ class Node(object):
         
         # DASHD WORK
         
-        self.dashd_work = variable.Variable((yield helper.getwork(self.dashd, self.net)))
+        self.dashd_work = variable.Variable({})
+        helper.recover_pending_blocks(self.dashd, self.dashd_work, self.net)
+        self.dashd_work.set((yield helper.getwork(self.dashd, self.net)))
         @defer.inlineCallbacks
         def work_poller():
             while stop_signal.times == 0:

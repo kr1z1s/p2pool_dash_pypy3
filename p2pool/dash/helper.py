@@ -2,6 +2,7 @@ import sys
 import time
 
 from twisted.internet import defer, error as twisted_error
+from twisted.python import log
 
 import p2pool
 from p2pool.dash import data as dash_data
@@ -228,83 +229,151 @@ def submit_block_p2p(block, factory, net):
         print('P2P: ERROR sending block: %s' % e, file=sys.stderr)
         raise
 
-@deferral.retry('Error submitting block: (will retry)', 10)
 @defer.inlineCallbacks
-def submit_block_rpc(block, ignore_failure, dashd, dashd_work, net):
-    block_hash = net.PARENT.BLOCKHASH_FUNC(dash_data.block_header_type.pack(block['header']))
-    pow_hash = net.PARENT.POW_FUNC(dash_data.block_header_type.pack(block['header']))
-    block_height = block['header'].get('height', 'unknown')
+def _submit_dash_spooled(spool_path, payload, ignore_failure, dashd, dashd_work, net):
+    block_data = payload.get('hex')
+    block_hash_str = payload.get('hash', '')
+    prev_hash = payload.get('prev_hash')
+    block_height = payload.get('height')
+    success_expected = payload.get('expected', True)
+    if not block_data:
+        print('Warning: pending Dash block spool has no hex: %s' % (spool_path,), file=sys.stderr)
+        defer.returnValue(None)
+    if block_height is None and prev_hash:
+        try:
+            hdr = yield dashd.rpc_getblockheader(prev_hash)
+            if isinstance(hdr, dict) and hdr.get('height') is not None:
+                block_height = int(hdr['height']) + 1
+                payload['height'] = block_height
+                if spool_path and payload.get('spool_key'):
+                    block_spool.save_pending(getattr(net, 'NAME', 'unknown'), 'primary',
+                                            payload['spool_key'], payload)
+        except Exception:
+            pass
+    use_gbt = bool(dashd_work.value.get('use_getblocktemplate', True))
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            if use_gbt:
+                try:
+                    result = yield dashd.rpc_submitblock(block_data)
+                except jsonrpc.Error_for_code(-32601):
+                    result = yield dashd.rpc_getblocktemplate(dict(mode='submit', data=block_data))
+            else:
+                result = yield dashd.rpc_getmemorypool(block_data)
+        except Exception as e:
+            print('RPC: submitblock ERROR (attempt %d, will retry in 10s): %s' %
+                  (attempt, e), file=sys.stderr)
+            yield deferral.sleep(10)
+            continue
+        print('')
+        print('=' * 70)
+        print('DASH BLOCK SUBMISSION RESULT (attempt %d) at %s' % (attempt, time.strftime('%Y-%m-%d %H:%M:%S')))
+        print('  Block hash:   %s' % block_hash_str)
+        print('  Prev block:   %s' % prev_hash)
+        print('  Height:       %s' % block_height)
+        print('  RPC result:   %r' % (result,))
+        print('=' * 70)
+        success = False
+        p2p_won_race = False
+        if use_gbt:
+            status = yield block_spool.classify_submit_result(
+                result,
+                rpc_getblockheader=getattr(dashd, 'rpc_getblockheader', None),
+                rpc_getblockcount=getattr(dashd, 'rpc_getblockcount', None),
+                prev_hash=prev_hash, block_height=block_height,
+                label='Dash block %s' % block_hash_str)
+            if status == 'retry':
+                yield deferral.sleep(10)
+                continue
+            if status == 'accepted':
+                success = True
+                p2p_won_race = (str(result).strip().lower() == 'duplicate')
+                print('  P2P won race (duplicate)' if p2p_won_race else '  RPC accepted: True')
+            else:
+                print('  RPC rejected/terminal: %r' % (result,), file=sys.stderr)
+        else:
+            success = bool(result)
+            if success:
+                block_spool.clear_pending(spool_path)
+            print('  RPC accepted: %s (result: %r)' % (success, result))
+        if (not success and success_expected and not ignore_failure) or (success and not success_expected):
+            print('Block submittal result: %s (%r) Expected: %s' %
+                  (success, result, success_expected), file=sys.stderr)
+        if success:
+            if use_gbt and not p2p_won_race:
+                try:
+                    yield check_block_chainlock(dashd, int(block_hash_str, 16), net)
+                except Exception as e:
+                    print('Chainlock check error (block already submitted): %s' % e, file=sys.stderr)
+            block_spool.clear_pending(spool_path)
+        defer.returnValue(None)
+
+
+@defer.inlineCallbacks
+def submit_block_rpc(block, ignore_failure, dashd, dashd_work, net, block_height=None):
+    header_bytes = dash_data.block_header_type.pack(block['header'])
+    block_hash = net.PARENT.BLOCKHASH_FUNC(header_bytes)
+    pow_hash = net.PARENT.POW_FUNC(header_bytes)
     block_data = dash_data.block_type.pack(block).hex()
+    prev_hash = '%064x' % block['header']['previous_block']
+    if block_height is None:
+        try:
+            if (dashd_work.value.get('previous_block') == block['header']['previous_block']
+                    and dashd_work.value.get('height') is not None):
+                block_height = int(dashd_work.value['height'])
+        except Exception:
+            block_height = None
+    success_expected = pow_hash <= block['header']['bits'].target
+    spool_key = 'dash-%064x' % block_hash
+    payload = {
+        'hex': block_data,
+        'hash': '%064x' % block_hash,
+        'prev_hash': prev_hash,
+        'height': block_height,
+        'expected': bool(success_expected),
+        'ignore_failure': bool(ignore_failure),
+        'network': getattr(net, 'NAME', ''),
+        'spool_key': spool_key,
+    }
     spool_path = block_spool.save_pending(
-        'primary', 'dash-%064x' % block_hash,
-        {'hex': block_data, 'hash': '%064x' % block_hash})
-    
+        getattr(net, 'NAME', 'unknown'), 'primary', spool_key, payload)
     print('')
     print('=' * 70)
     print('BLOCK SUBMISSION STARTED at %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
     print('  Block hash:   %064x' % block_hash)
     print('  POW hash:     %064x' % pow_hash)
     print('  Target:       %064x' % block['header']['bits'].target)
-    print('  Prev block:   %064x' % block['header']['previous_block'])
+    print('  Prev block:   %s' % prev_hash)
+    print('  Height:       %s' % block_height)
     print('  Transactions: %d' % len(block.get('txs', [])))
     print('=' * 70)
-    
-    result = None
-    success = False
-    p2p_won_race = False
-    
-    if dashd_work.value['use_getblocktemplate']:
-        try:
-            block_data = dash_data.block_type.pack(block).hex()
-            print('RPC: Calling submitblock with %d bytes of data...' % len(block_data))
-            result = yield dashd.rpc_submitblock(block_data)
-            print('RPC: submitblock returned: %r' % result)
-        except jsonrpc.Error_for_code(-32601): # Method not found, for older litecoin versions
-            result = yield dashd.rpc_getblocktemplate(dict(mode='submit', data=dash_data.block_type.pack(block).hex()))
-        except Exception as e:
-            print('RPC: submitblock ERROR: %s' % e, file=sys.stderr)
-            raise
-        # submitblock returns None on success, "duplicate" if block already known (P2P won the race!)
-        # Other return values indicate errors: "inconclusive", "rejected", etc.
-        success = result is None or result == 'duplicate'
-        p2p_won_race = result == 'duplicate'
-        
-        # Check for specific error conditions
-        if result is not None and result != 'duplicate':
-            print('*** WARNING: submitblock returned error: %r ***' % result, file=sys.stderr)
-            if 'inconclusive' in str(result).lower():
-                print('    Block submission was inconclusive - may or may not be accepted', file=sys.stderr)
-            elif 'rejected' in str(result).lower():
-                print('    Block was REJECTED by the network!', file=sys.stderr)
-            elif 'bad-prevblk' in str(result).lower():
-                print('    Block has invalid previous block - chain may have moved!', file=sys.stderr)
-            elif 'stale' in str(result).lower():
-                print('    Block is STALE - another block was found first!', file=sys.stderr)
-    else:
-        result = yield dashd.rpc_getmemorypool(dash_data.block_type.pack(block).hex())
-        success = result
-        p2p_won_race = False
-    success_expected = pow_hash <= block['header']['bits'].target
-    
-    print('BLOCK SUBMISSION RESULT (RPC):')
-    if p2p_won_race:
-        print('  *** P2P WON THE RACE! Block already propagated via P2P network ***')
-        print('  RPC result: %s (this is expected when P2P submits first)' % str(result))
-        print('  SUCCESS: Block was accepted!')
-    else:
-        print('  RPC accepted: %s (result: %s)' % (success, str(result)))
-    print('  Expected success: %s' % success_expected)
-    
-    if (not success and success_expected and not ignore_failure) or (success and not success_expected):
-        print('Block submittal result: %s (%r) Expected: %s' % (success, result, success_expected), file=sys.stderr)
-    
-    # Check chainlock status after submission (but skip if P2P already submitted it)
-    if success and not p2p_won_race:
-        yield check_block_chainlock(dashd, block_hash, net)
-    block_spool.clear_pending(spool_path)
+    yield _submit_dash_spooled(spool_path, payload, ignore_failure, dashd, dashd_work, net)
+
+
+def recover_pending_blocks(dashd, dashd_work, net):
+    net_name = getattr(net, 'NAME', 'unknown')
+    entries = block_spool.list_pending(net_name, kind='primary')
+    if not entries:
+        return
+    print('Recovering %d saved Dash block(s) for network %s...' % (len(entries), net_name))
+    for entry in entries:
+        payload = entry.get('payload') or {}
+        if not payload.get('hex'):
+            print('Warning: pending Dash block without hex, skipping: %s' % (entry.get('path'),), file=sys.stderr)
+            continue
+        payload.setdefault('spool_key', entry.get('key'))
+        payload.setdefault('expected', True)
+        payload.setdefault('ignore_failure', True)
+        print('  Retrying saved Dash block %s height=%s from %s' %
+              (payload.get('hash', '?'), payload.get('height'), entry.get('path')))
+        d = _submit_dash_spooled(entry.get('path'), payload, True, dashd, dashd_work, net)
+        d.addErrback(lambda err, p=entry.get('path'): log.err(err, 'Error recovering pending Dash block %s' % (p,)))
+
 
 @defer.inlineCallbacks
-def submit_block(block, ignore_failure, factory, dashd, dashd_work, net):
+def submit_block(block, ignore_failure, factory, dashd, dashd_work, net, block_height=None):
     """Submit block via multiple propagation channels for maximum reliability.
     
     Strategy:
@@ -359,7 +428,7 @@ def submit_block(block, ignore_failure, factory, dashd, dashd_work, net):
     # Always submit via RPC for verification
     print('')
     print('PHASE 3: RPC Verification (submitblock)')
-    yield submit_block_rpc(block, ignore_failure, dashd, dashd_work, net)
+    yield submit_block_rpc(block, ignore_failure, dashd, dashd_work, net, block_height=block_height)
     
     print('=' * 80)
     print('BLOCK SUBMISSION PIPELINE COMPLETE')
