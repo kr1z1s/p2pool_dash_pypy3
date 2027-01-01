@@ -43,7 +43,11 @@ class Test(unittest.TestCase):
         ))) == 0xb53802b2333e828d6532059f46ecf6b313a42d79f97925e457fbbfda45367e5c
     
     def test_address_to_pubkey_hash(self):
-        assert data.address_to_pubkey_hash('7gnwGHt17heGpG9Crfeh4KGpYNFugPhJdh', networks.nets['dash']) == pack.IntType(160).unpack(bytes.fromhex('9dc8b19033a16913b6e45437f76d0ab649e9e516'))
+        ph = pack.IntType(160).unpack(bytes.fromhex('9dc8b19033a16913b6e45437f76d0ab649e9e516'))
+        addr = data.pubkey_hash_to_address(ph, networks.nets['dash'])
+        assert data.address_to_pubkey_hash(addr, networks.nets['dash']) == ph
+        with self.assertRaises(ValueError):
+            data.address_to_pubkey_hash('7gnwGHt17heGpG9Crfeh4KGpYNFugPhJdh', networks.nets['dash'])
     
     def test_merkle_hash(self):
         assert data.merkle_hash([

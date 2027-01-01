@@ -222,9 +222,9 @@ class WorkerBridge(worker_interface.WorkerBridge):
         else:
             try:
                 pubkey_hash = dash_data.address_to_pubkey_hash(user, self.node.net.PARENT)
-            except: # XXX blah
+            except Exception as e:
                 if self.args.address != 'dynamic':
-                    pubkey_hash = self.my_pubkey_hash
+                    raise ValueError('invalid payout/miner address %r: %s' % (user, e))
         
         # Append worker name to user for identification
         if worker:
