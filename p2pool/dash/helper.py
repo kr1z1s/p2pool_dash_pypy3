@@ -5,7 +5,7 @@ from twisted.internet import defer, error as twisted_error
 
 import p2pool
 from p2pool.dash import data as dash_data
-from p2pool.util import deferral, jsonrpc
+from p2pool.util import deferral, jsonrpc, block_spool
 
 # Global broadcaster instance (initialized by main.py)
 _broadcaster = None
@@ -228,12 +228,16 @@ def submit_block_p2p(block, factory, net):
         print('P2P: ERROR sending block: %s' % e, file=sys.stderr)
         raise
 
-@deferral.retry('Error submitting block: (will retry)', 10, 10)
+@deferral.retry('Error submitting block: (will retry)', 10)
 @defer.inlineCallbacks
 def submit_block_rpc(block, ignore_failure, dashd, dashd_work, net):
     block_hash = net.PARENT.BLOCKHASH_FUNC(dash_data.block_header_type.pack(block['header']))
     pow_hash = net.PARENT.POW_FUNC(dash_data.block_header_type.pack(block['header']))
     block_height = block['header'].get('height', 'unknown')
+    block_data = dash_data.block_type.pack(block).hex()
+    spool_path = block_spool.save_pending(
+        'primary', 'dash-%064x' % block_hash,
+        {'hex': block_data, 'hash': '%064x' % block_hash})
     
     print('')
     print('=' * 70)
@@ -297,6 +301,7 @@ def submit_block_rpc(block, ignore_failure, dashd, dashd_work, net):
     # Check chainlock status after submission (but skip if P2P already submitted it)
     if success and not p2p_won_race:
         yield check_block_chainlock(dashd, block_hash, net)
+    block_spool.clear_pending(spool_path)
 
 @defer.inlineCallbacks
 def submit_block(block, ignore_failure, factory, dashd, dashd_work, net):
