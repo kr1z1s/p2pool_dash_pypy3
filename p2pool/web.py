@@ -815,14 +815,29 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     
     # ==== Ban stats endpoint ====
     def get_ban_stats():
-        """Get current ban statistics"""
+        """Get current ban statistics (IP/worker fields masked)"""
+        d = {}
         try:
             from p2pool.dash.stratum import pool_stats
-            return pool_stats.get_ban_stats()
-        except Exception as e:
-            return {'error': str(e)}
-    
-    # security-hardening: disabled public endpoint ban_stats
+            d = pool_stats.get_ban_stats() or {}
+        except Exception:
+            d = {}
+        ips = []
+        for x in (d.get('banned_ips') or []):
+            if isinstance(x, dict):
+                y = dict(x); y['ip'] = 'hidden'; ips.append(y)
+        workers = []
+        for x in (d.get('banned_workers') or []):
+            if isinstance(x, dict):
+                y = dict(x); y['worker'] = 'hidden'; workers.append(y)
+        return {
+            'banned_ips_count': d.get('banned_ips_count', len(ips)),
+            'banned_workers_count': d.get('banned_workers_count', len(workers)),
+            'banned_ips': ips,
+            'banned_workers': workers,
+            'violations': [],
+        }
+    web_root.putChild(b'ban_stats', WebInterface(get_ban_stats))
     
     # ==== Web rate limiter stats endpoint ====
     def get_web_rate_stats():
@@ -832,7 +847,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     web_root.putChild(b'web_rate_stats', WebInterface(get_web_rate_stats, rate_limit=False))
     
     # security-hardening: disabled public endpoint peer_addresses
-    # security-hardening: disabled public endpoint peer_txpool_sizes
+    web_root.putChild(b'peer_txpool_sizes', WebInterface(lambda: {}))
     def get_pings():
         @defer.inlineCallbacks
         def get_peer_ping(peer):
@@ -865,7 +880,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
                     downtime = peer.connection_time - last_disc_time
             
             peers.append(dict(
-                address='%s:%i' % peer_addr,
+                address='hidden',
                 web_port=node.net.WORKER_PORT,
                 version=(peer.other_sub_version.decode('utf-8', 'replace') if isinstance(peer.other_sub_version, bytes) else peer.other_sub_version),
                 incoming=peer.incoming,
@@ -875,7 +890,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
             ))
         return peers
     
-    # security-hardening: disabled public endpoint peer_list
+    web_root.putChild(b'peer_list', WebInterface(get_peer_list))
     web_root.putChild(b'payout_addr', WebInterface(lambda: getattr(wb, 'address', None)))
     web_root.putChild(b'payout_addrs', WebInterface(
         lambda: [bitcoin_data.pubkey_hash_to_address(pubkey_hash, node.net.PARENT) for pubkey_hash in wb.pubkeys.keys]))
@@ -2929,7 +2944,8 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
                 out[addr] = {'amount': value / 1e8, 'merged': []}
         return out
 
-    # security-hardening: disabled public endpoint merged_stats
+    web_root.putChild(b'merged_stats', WebInterface(lambda: dict(
+        merged_chains=[], current_merged_payouts=_c2p_current_merged_payouts())))
     web_root.putChild(b'best_share', WebInterface(_c2p_best_share))
     web_root.putChild(b'v36_status', WebInterface(lambda: dict(
         auto_ratchet=dict(state='native', live_share_version=getattr(node, 'cur_share_ver', 16), v36_active=False),
@@ -2938,7 +2954,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     web_root.putChild(b'current_merged_payouts', WebInterface(_c2p_current_merged_payouts))
     web_root.putChild(b'recent_merged_blocks', WebInterface(lambda: []))
     web_root.putChild(b'discovered_merged_blocks', WebInterface(lambda: []))
-    # security-hardening: disabled public endpoint merged_broadcaster_status
+    web_root.putChild(b'merged_broadcaster_status', WebInterface(lambda: {}))
     web_root.putChild(b'api', _C2PApi())
     _c2p_sc = resource.Resource()
     _c2p_sc.putChild(b'window', WebInterface(_c2p_sharechain_window))
@@ -2968,14 +2984,32 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     new_root.putChild(b'graph_data', WebInterface(_c2p_safe_graph_data))
     
     # Use ProtectedFile wrapper if authentication is enabled, otherwise use regular static.File
-    # security-hardening: disabled public endpoint static
+    web_root.putChild(b'static', ProtectedFile(static_dir))
     
     # Add security config endpoint
     web_root.putChild(b'security_config', WebInterface(lambda: sec_config.get_config_summary(), require_auth=True))
     
     # Add broadcaster network status endpoint
     from .dash import helper
-    # security-hardening: disabled public endpoint broadcaster_status
+    def _safe_broadcaster_status():
+        try:
+            _st = helper.get_broadcaster_status()
+        except Exception:
+            _st = {}
+        def _mask_net(x):
+            if isinstance(x, dict):
+                _o = {}
+                for _k, _v in x.items():
+                    if _k in ('addr', 'address', 'ip', 'host', 'addresses', 'localaddress', 'addrlocal', 'addrbind'):
+                        _o[_k] = 'hidden' if isinstance(_v, str) else _v
+                    else:
+                        _o[_k] = _mask_net(_v)
+                return _o
+            if isinstance(x, list):
+                return [_mask_net(_v) for _v in x]
+            return x
+        return _mask_net(_st)
+    web_root.putChild(b'broadcaster_status', WebInterface(_safe_broadcaster_status, require_auth=False))
     
     def get_last_block_info():
         """Get info about the last found block for luck calculation."""
