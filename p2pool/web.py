@@ -822,7 +822,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
         except Exception as e:
             return {'error': str(e)}
     
-    web_root.putChild(b'ban_stats', WebInterface(get_ban_stats))
+    # security-hardening: disabled public endpoint ban_stats
     
     # ==== Web rate limiter stats endpoint ====
     def get_web_rate_stats():
@@ -831,8 +831,8 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     
     web_root.putChild(b'web_rate_stats', WebInterface(get_web_rate_stats, rate_limit=False))
     
-    web_root.putChild(b'peer_addresses', WebInterface(lambda: ' '.join('%s%s' % (peer.transport.getPeer().host, ':'+str(peer.transport.getPeer().port) if peer.transport.getPeer().port != node.net.P2P_PORT else '') for peer in node.p2p_node.peers.values())))
-    web_root.putChild(b'peer_txpool_sizes', WebInterface(lambda: dict(('%s:%i' % (peer.transport.getPeer().host, peer.transport.getPeer().port), peer.remembered_txs_size) for peer in node.p2p_node.peers.values())))
+    # security-hardening: disabled public endpoint peer_addresses
+    # security-hardening: disabled public endpoint peer_txpool_sizes
     def get_pings():
         @defer.inlineCallbacks
         def get_peer_ping(peer):
@@ -845,8 +845,8 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
         keys = ['%s:%i' % (peer.transport.getPeer().host, peer.transport.getPeer().port) for peer in peers]
         vals = yield defer.gatherResults([get_peer_ping(peer) for peer in peers])
         defer.returnValue(dict(zip(keys, vals)))
-    web_root.putChild(b'pings', WebInterface(get_pings))
-    web_root.putChild(b'peer_versions', WebInterface(lambda: dict(('%s:%i' % (peer.addr[0], peer.addr[1]), (peer.other_sub_version.decode('utf-8', 'replace') if isinstance(peer.other_sub_version, bytes) else peer.other_sub_version)) for peer in node.p2p_node.peers.values())))
+    # security-hardening: disabled public endpoint pings
+    # security-hardening: disabled public endpoint peer_versions
     
     def get_peer_list():
         import time as time_module
@@ -875,7 +875,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
             ))
         return peers
     
-    web_root.putChild(b'peer_list', WebInterface(get_peer_list))
+    # security-hardening: disabled public endpoint peer_list
     web_root.putChild(b'payout_addr', WebInterface(lambda: getattr(wb, 'address', None)))
     web_root.putChild(b'payout_addrs', WebInterface(
         lambda: [bitcoin_data.pubkey_hash_to_address(pubkey_hash, node.net.PARENT) for pubkey_hash in wb.pubkeys.keys]))
@@ -892,7 +892,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
         p2p_port = node.net.P2P_PORT
         
         return dict(
-            external_ip=external_ip,
+            external_ip='',
             worker_port=worker_port,
             p2p_port=p2p_port,
             network=node.net.NAME
@@ -2470,7 +2470,13 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     new_root.putChild(b'log', WebInterface(lambda: stat_log))
     
     def get_share(share_hash_str):
-        if int(share_hash_str, 16) not in node.tracker.items:
+        if not isinstance(share_hash_str, str) or len(share_hash_str) != 64:
+            return None
+        try:
+            _share_int = int(share_hash_str, 16)
+        except Exception:
+            return None
+        if _share_int not in node.tracker.items:
             return None
         share = node.tracker.items[int(share_hash_str, 16)]
         
@@ -2482,7 +2488,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
             local=dict(
                 verified=share.hash in node.tracker.verified.items,
                 time_first_seen=start_time if share.time_seen == 0 else share.time_seen,
-                peer_first_received_from=share.peer_addr,
+                peer_first_received_from=None,
             ),
             share_data=dict(
                 timestamp=share.timestamp,
@@ -2520,7 +2526,13 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
         )
 
     def get_share_address(share_hash_str):
-        if int(share_hash_str, 16) not in node.tracker.items:
+        if not isinstance(share_hash_str, str) or len(share_hash_str) != 64:
+            return None
+        try:
+            _share_int = int(share_hash_str, 16)
+        except Exception:
+            return None
+        if _share_int not in node.tracker.items:
             return None
         share = node.tracker.items[int(share_hash_str, 16)]
         try:
@@ -2540,7 +2552,13 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     new_root.putChild(b'my_share_hashes', WebInterface(lambda: ['%064x' % my_share_hash for my_share_hash in wb.my_share_hashes]))
     new_root.putChild(b'my_share_hashes50', WebInterface(lambda: ['%064x' % my_share_hash for my_share_hash in list(wb.my_share_hashes)[:50]]))
     def get_share_data(share_hash_str):
-        if int(share_hash_str, 16) not in node.tracker.items:
+        if not isinstance(share_hash_str, str) or len(share_hash_str) != 64:
+            return None
+        try:
+            _share_int = int(share_hash_str, 16)
+        except Exception:
+            return None
+        if _share_int not in node.tracker.items:
             return ''
         share = node.tracker.items[int(share_hash_str, 16)]
         return p2pool_data.share_type.pack(share.as_share())
@@ -2911,8 +2929,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
                 out[addr] = {'amount': value / 1e8, 'merged': []}
         return out
 
-    web_root.putChild(b'merged_stats', WebInterface(lambda: dict(
-        merged_chains=[], current_merged_payouts=_c2p_current_merged_payouts())))
+    # security-hardening: disabled public endpoint merged_stats
     web_root.putChild(b'best_share', WebInterface(_c2p_best_share))
     web_root.putChild(b'v36_status', WebInterface(lambda: dict(
         auto_ratchet=dict(state='native', live_share_version=getattr(node, 'cur_share_ver', 16), v36_active=False),
@@ -2921,7 +2938,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     web_root.putChild(b'current_merged_payouts', WebInterface(_c2p_current_merged_payouts))
     web_root.putChild(b'recent_merged_blocks', WebInterface(lambda: []))
     web_root.putChild(b'discovered_merged_blocks', WebInterface(lambda: []))
-    web_root.putChild(b'merged_broadcaster_status', WebInterface(lambda: {}))
+    # security-hardening: disabled public endpoint merged_broadcaster_status
     web_root.putChild(b'api', _C2PApi())
     _c2p_sc = resource.Resource()
     _c2p_sc.putChild(b'window', WebInterface(_c2p_sharechain_window))
@@ -2951,14 +2968,14 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     new_root.putChild(b'graph_data', WebInterface(_c2p_safe_graph_data))
     
     # Use ProtectedFile wrapper if authentication is enabled, otherwise use regular static.File
-    web_root.putChild(b'static', ProtectedFile(static_dir))
+    # security-hardening: disabled public endpoint static
     
     # Add security config endpoint
     web_root.putChild(b'security_config', WebInterface(lambda: sec_config.get_config_summary(), require_auth=True))
     
     # Add broadcaster network status endpoint
     from .dash import helper
-    web_root.putChild(b'broadcaster_status', WebInterface(lambda: helper.get_broadcaster_status(), require_auth=False))
+    # security-hardening: disabled public endpoint broadcaster_status
     
     def get_last_block_info():
         """Get info about the last found block for luck calculation."""
